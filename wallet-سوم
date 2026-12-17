@@ -1,0 +1,39 @@
+'use strict';
+
+/**
+ * مسیرهای کیف پول وزنی — مرحله ۳ (فقط خواندن)
+ *   GET /api/wallets             فهرست مانده همه طرف‌حساب‌ها؛ فقط cfo | ceo
+ *   GET /api/parties/:id/wallet  مانده یک طرف‌حساب؛ همه نقش‌های واردشده (فقط خواندن)
+ * هیچ endpoint تغییر دستی مانده وجود ندارد؛ تغییر مانده فقط از مسیر پرونده معامله (مرحله بعد).
+ */
+
+const express = require('express');
+const walletService = require('../services/walletService');
+const { requireAuth } = require('../middleware/requireAuth');
+const { requireRole } = require('../middleware/requireRole');
+const { HttpError } = require('../middleware/errorHandler');
+
+const router = express.Router();
+
+function parseId(raw) {
+  const id = Number.parseInt(String(raw), 10);
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new HttpError('INVALID_PARTY_ID', 'شناسه طرف‌حساب نامعتبر است', 400);
+  }
+  return id;
+}
+
+router.get('/wallets', requireAuth, requireRole('cfo', 'ceo'), (req, res, next) => {
+  Promise.resolve()
+    .then(() => walletService.listWallets(req.query || {}))
+    .then((result) => res.json(result))
+    .catch(next);
+});
+
+router.get('/parties/:id/wallet', requireAuth, (req, res, next) => {
+  Promise.resolve()
+    .then(() => res.json(walletService.getBalance(parseId(req.params.id))))
+    .catch(next);
+});
+
+module.exports = router;
