@@ -1,0 +1,281 @@
+'use strict';
+
+/**
+ * صفحه مدیریت کاربران (فقط نقش ceo) — مرحله ۲
+ * جدول + جستجو + فیلتر نقش + مودال کاربر جدید + دیالوگ تأیید فعال/غیرفعال‌سازی + مودال بازنشانی رمز
+ */
+
+(function () {
+  const ROLE_OPTIONS = [
+    { value: 'sales', label: 'فروش' },
+    { value: 'lab', label: 'آزمایشگاه' },
+    { value: 'warehouse', label: 'انبار' },
+    { value: 'cfo', label: 'مدیر مالی' },
+    { value: 'ceo', label: 'مدیرعامل' },
+  ];
+  const ROLE_LABELS = Object.fromEntries(ROLE_OPTIONS.map((r) => [r.value, r.label]));
+
+  window.UsersView = {
+    name: 'UsersView',
+    template: `
+      <section class="page">
+        <div class="page-head">
+          <h2 class="page-title">مدیریت کاربران</h2>
+          <button class="btn btn-primary" type="button" @click="openCreate">+ کاربر جدید</button>
+        </div>
+
+        <div class="card">
+          <div class="toolbar">
+            <input v-model.trim="search" class="input toolbar-search" type="search"
+                   placeholder="جستجو بر اساس نام کاربری یا نام کامل…" aria-label="جستجوی کاربر" />
+            <select v-model="roleFilter" class="input toolbar-role" aria-label="فیلتر نقش">
+              <option value="all">همه نقش‌ها</option>
+              <option v-for="r in roleOptions" :key="r.value" :value="r.value">{{ r.label }}</option>
+            </select>
+          </div>
+          <p v-if="loading" class="muted">در حال بارگذاری کاربران…</p>
+          <p v-else-if="error" class="form-error" role="alert">{{ error }}</p>
+          <div v-else class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>#</th><th>نام کاربری</th><th>نام کامل</th><th>نقش</th>
+                  <th>وضعیت</th><th>آخرین ورود</th><th>عملیات</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="u in filtered" :key="u.id">
+                  <td>{{ u.id }}</td>
+                  <td dir="ltr">{{ u.username }}</td>
+                  <td>{{ u.fullName }}</td>
+                  <td><span class="badge badge-role">{{ roleLabel(u.role) }}</span></td>
+                  <td><span :class="['badge', u.isActive ? 'badge-ok' : 'badge-muted']">{{ u.isActive ? 'فعال' : 'غیرفعال' }}</span></td>
+                  <td class="muted">{{ formatDate(u.lastLoginAt) }}</td>
+                  <td class="actions-cell">
+                    <button class="btn btn-small" type="button" @click="askToggle(u)">
+                      {{ u.isActive ? 'غیرفعال‌سازی' : 'فعال‌سازی' }}
+                    </button>
+                    <button class="btn btn-small" type="button" @click="askReset(u)">بازنشانی رمز</button>
+                  </td>
+                </tr>
+                <tr v-if="!filtered.length"><td colspan="7" class="muted empty-cell">کاربری مطابق جستجو یافت نشد.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- مودال کاربر جدید -->
+        <div class="modal-overlay" v-if="create.open" @click.self="closeCreate">
+          <div class="modal card" role="dialog" aria-modal="true" aria-label="ساخت کاربر جدید">
+            <h3 class="modal-title">ساخت کاربر جدید</h3>
+            <label class="field">
+              <span class="field-label">نام کاربری</span>
+              <input v-model.trim="create.form.username" class="input" dir="ltr" placeholder="مثال: sales1" />
+            </label>
+            <label class="field">
+              <span class="field-label">نام و نام خانوادگی</span>
+              <input v-model.trim="create.form.fullName" class="input" placeholder="مثال: علی رضایی" />
+            </label>
+            <label class="field">
+              <span class="field-label">نقش</span>
+              <select v-model="create.form.role" class="input">
+                <option v-for="r in roleOptions" :key="r.value" :value="r.value">{{ r.label }}</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">رمز موقت</span>
+              <input v-model="create.form.temporaryPassword" class="input" dir="ltr" type="text" placeholder="مثال: Temp#2026x" />
+            </label>
+            <p class="muted">
+              رمز موقت باید حداقل ۸ کاراکتر و شامل حرف بزرگ، حرف کوچک، رقم و کاراکتر ویژه باشد؛
+              کاربر در نخستین ورود مجبور به تغییر آن می‌شود.
+            </p>
+            <p v-if="create.error" class="form-error" role="alert">{{ create.error }}</p>
+            <div class="modal-actions">
+              <button class="btn btn-ghost-dark" type="button" @click="closeCreate">انصراف</button>
+              <button class="btn btn-primary" type="button" :disabled="create.loading" @click="submitCreate">
+                <span v-if="create.loading" class="spinner" aria-hidden="true"></span>
+                {{ create.loading ? 'در حال ساخت…' : 'ساخت کاربر' }}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- مودال بازنشانی رمز -->
+        <div class="modal-overlay" v-if="reset.open" @click.self="closeReset">
+          <div class="modal card" role="dialog" aria-modal="true" aria-label="بازنشانی رمز">
+            <h3 class="modal-title">بازنشانی رمز «{{ reset.target && reset.target.username }}»</h3>
+            <label class="field">
+              <span class="field-label">رمز موقت جدید</span>
+              <input v-model="reset.temporaryPassword" class="input" dir="ltr" type="text" />
+            </label>
+            <p class="muted">پس از بازنشانی، کاربر در ورود بعدی باید با رمز موقت وارد شده و رمز تازه تنظیم کند.</p>
+            <p v-if="reset.error" class="form-error" role="alert">{{ reset.error }}</p>
+            <div class="modal-actions">
+              <button class="btn btn-ghost-dark" type="button" @click="closeReset">انصراف</button>
+              <button class="btn btn-primary" type="button" :disabled="reset.loading" @click="submitReset">
+                <span v-if="reset.loading" class="spinner" aria-hidden="true"></span>
+                {{ reset.loading ? 'در حال بازنشانی…' : 'بازنشانی رمز' }}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- دیالوگ تأیید فعال/غیرفعال‌سازی -->
+        <div class="modal-overlay" v-if="confirm.open" @click.self="confirm.open = false">
+          <div class="modal card" role="dialog" aria-modal="true" aria-label="تأیید عملیات">
+            <h3 class="modal-title">تأیید عملیات</h3>
+            <p>{{ confirm.message }}</p>
+            <p v-if="confirm.error" class="form-error" role="alert">{{ confirm.error }}</p>
+            <div class="modal-actions">
+              <button class="btn btn-ghost-dark" type="button" @click="confirm.open = false">انصراف</button>
+              <button class="btn btn-danger" type="button" :disabled="confirm.loading" @click="doToggle">
+                {{ confirm.loading ? 'در حال انجام…' : 'تأیید' }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>`,
+    setup() {
+      const users = Vue.ref([]);
+      const loading = Vue.ref(false);
+      const error = Vue.ref('');
+      const search = Vue.ref('');
+      const roleFilter = Vue.ref('all');
+      const create = Vue.reactive({ open: false, loading: false, error: '', form: { username: '', fullName: '', role: 'sales', temporaryPassword: '' } });
+      const reset = Vue.reactive({ open: false, loading: false, error: '', target: null, temporaryPassword: '' });
+      const confirm = Vue.reactive({ open: false, loading: false, error: '', target: null, message: '' });
+
+      const filtered = Vue.computed(() => {
+        const query = search.value.toLowerCase();
+        return users.value.filter((u) => {
+          const matchesQuery =
+            !query ||
+            String(u.username).toLowerCase().includes(query) ||
+            String(u.fullName).includes(search.value);
+          const matchesRole = roleFilter.value === 'all' || u.role === roleFilter.value;
+          return matchesQuery && matchesRole;
+        });
+      });
+
+      async function load() {
+        loading.value = true;
+        error.value = '';
+        try {
+          const data = await Api.get('/api/users');
+          // نگاشت snake_case سرور به camelCase با همان نرمال‌ساز وضعیت نشست
+          users.value = ((data && data.users) || []).map((u) => AuthStore.normalizeUser(u));
+        } catch (err) {
+          error.value = err.message || 'خطا در دریافت فهرست کاربران';
+        } finally {
+          loading.value = false;
+        }
+      }
+      Vue.onMounted(load);
+
+      function openCreate() {
+        Object.assign(create, { open: true, loading: false, error: '', form: { username: '', fullName: '', role: 'sales', temporaryPassword: '' } });
+      }
+      function closeCreate() {
+        create.open = false;
+      }
+      async function submitCreate() {
+        create.error = '';
+        if (!create.form.username || !create.form.fullName || !create.form.temporaryPassword) {
+          create.error = 'همه فیلدها الزامی است';
+          return;
+        }
+        create.loading = true;
+        try {
+          await Api.post('/api/users', {
+            username: create.form.username,
+            full_name: create.form.fullName,
+            role: create.form.role,
+            temporaryPassword: create.form.temporaryPassword,
+          });
+          create.open = false;
+          window.GdaRouter.toast(`کاربر «${create.form.username}» ساخته شد؛ رمز موقت را در اختیار او قرار دهید.`, 'success');
+          await load();
+        } catch (err) {
+          create.error = err.message || 'خطا در ساخت کاربر';
+        } finally {
+          create.loading = false;
+        }
+      }
+
+      function askToggle(u) {
+        confirm.target = u;
+        confirm.message = u.isActive
+          ? `آیا از غیرفعال‌سازی کاربر «${u.username}» مطمئن هستید؟ نشست فعال او در درخواست بعدی باطل می‌شود.`
+          : `آیا از فعال‌سازی کاربر «${u.username}» مطمئن هستید؟`;
+        confirm.error = '';
+        confirm.open = true;
+      }
+      async function doToggle() {
+        confirm.loading = true;
+        confirm.error = '';
+        try {
+          const target = confirm.target;
+          await Api.patch(`/api/users/${target.id}/active`, { isActive: !target.isActive });
+          confirm.open = false;
+          window.GdaRouter.toast(target.isActive ? `کاربر «${target.username}» غیرفعال شد` : `کاربر «${target.username}» فعال شد`, 'success');
+          await load();
+        } catch (err) {
+          confirm.error = err.message || 'خطا در تغییر وضعیت کاربر';
+        } finally {
+          confirm.loading = false;
+        }
+      }
+
+      function askReset(u) {
+        reset.target = u;
+        reset.temporaryPassword = '';
+        reset.error = '';
+        reset.open = true;
+      }
+      function closeReset() {
+        reset.open = false;
+      }
+      async function submitReset() {
+        reset.error = '';
+        if (!reset.temporaryPassword) {
+          reset.error = 'رمز موقت الزامی است';
+          return;
+        }
+        reset.loading = true;
+        try {
+          await Api.post(`/api/users/${reset.target.id}/reset-password`, { temporaryPassword: reset.temporaryPassword });
+          reset.open = false;
+          window.GdaRouter.toast(`رمز کاربر «${reset.target.username}» بازنشانی شد؛ در ورود بعدی باید رمز تازه تنظیم کند.`, 'success');
+        } catch (err) {
+          reset.error = err.message || 'خطا در بازنشانی رمز';
+        } finally {
+          reset.loading = false;
+        }
+      }
+
+      function roleLabel(role) {
+        return ROLE_LABELS[role] || role;
+      }
+      function formatDate(iso) {
+        if (!iso) return '—';
+        const date = new Date(iso);
+        if (Number.isNaN(date.getTime())) return '—';
+        try {
+          return new Intl.DateTimeFormat('fa-IR', { dateStyle: 'short', timeStyle: 'short' }).format(date);
+        } catch {
+          return iso;
+        }
+      }
+
+      return {
+        users, loading, error, search, roleFilter, roleOptions: ROLE_OPTIONS, filtered,
+        create, reset, confirm,
+        openCreate, closeCreate, submitCreate,
+        askToggle, doToggle,
+        askReset, closeReset, submitReset,
+        roleLabel, formatDate,
+      };
+    },
+  };
+})();
