@@ -1,0 +1,309 @@
+'use strict';
+
+/**
+ * روتر و وضعیت پوسته برنامه — مرحله ۲
+ * روتر hash-based با Navigation Guard:
+ *   - مهمان → #/login
+ *   - must_change_password → #/change-password
+ *   - نقش غیرمجاز → صفحه ۴۰۳
+ *   - مسیر ناشناخته → صفحه ۴۰۴
+ * کلیدهای مجاز LocalStorage: تم (gd.theme) و آخرین صفحه مجاز (gd.lastPage)
+ * هیچ داده کاربر یا کسب‌وکاری در مرورگر ذخیره نمی‌شود.
+ */
+
+(function () {
+  const THEME_KEY = 'gd.theme';
+  const LAST_PAGE_KEY = 'gd.lastPage';
+
+  const ROLE_LABELS = { sales: 'فروش', lab: 'آزمایشگاه', warehouse: 'انبار', cfo: 'مدیر مالی', ceo: 'مدیرعامل' };
+
+  // جدول مسیرها؛ مسیرهای ناشناخته در render به ۴۰۴ تبدیل می‌شوند
+  const ROUTES = [
+    { name: 'login', path: '#/login', standalone: 'LoginView' },
+    { name: 'change-password', path: '#/change-password', standalone: 'ChangePasswordView', auth: true },
+    { name: 'dashboard', path: '#/dashboard', page: 'DashboardView', auth: true, title: 'داشبورد' },
+    { name: 'users', path: '#/users', page: 'UsersView', auth: true, roles: ['ceo'], title: 'مدیریت کاربران' },
+  ];
+
+  function readTheme() {
+    try {
+      return window.localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  }
+
+  function applyTheme(theme) {
+    document.documentElement.setAttribute('data-theme', theme);
+  }
+
+  function readLastPage() {
+    try {
+      return window.localStorage.getItem(LAST_PAGE_KEY) || '';
+    } catch {
+      return '';
+    }
+  }
+
+  function saveLastPage(path) {
+    try {
+      window.localStorage.setItem(LAST_PAGE_KEY, path);
+    } catch {
+      /* غیرحیاتی */
+    }
+  }
+
+  const state = Vue.reactive({
+    booted: false,
+    route: { name: 'login', path: '#/login', view: 'LoginView', standalone: 'LoginView' },
+    sidebarOpen: false,
+    userMenuOpen: false,
+    theme: readTheme(),
+    toasts: [],
+    toastSeq: 0,
+  });
+
+  applyTheme(state.theme);
+
+  function findRoute(hash) {
+    return ROUTES.find((r) => r.path === hash) || null;
+  }
+
+  function toast(message, type) {
+    const id = ++state.toastSeq;
+    state.toasts.push({ id, message, type: type || 'info' });
+    setTimeout(() => {
+      const idx = state.toasts.findIndex((t) => t.id === id);
+      if (idx >= 0) state.toasts.splice(idx, 1);
+    }, 4000);
+  }
+
+  function setRoute(route) {
+    state.route = route;
+    state.sidebarOpen = false;
+    state.userMenuOpen = false;
+  }
+
+  function navigate(path, options) {
+    const force = !!(options && options.force);
+    if (window.location.hash === path) {
+      if (force) render(); // رندر دوباره همان مسیر
+    } else {
+      window.location.hash = path; // رویداد hashchange رندر می‌کند
+    }
+  }
+
+  /** مقصد پیش‌فرض پس از ورود: مسیر اجباری تغییر رمز، یا آخرین صفحه مجاز، یا داشبورد */
+  function defaultPathFor(user) {
+    if (!user) return '#/login';
+    if (user.mustChangePassword) return '#/change-password';
+    const last = readLastPage();
+    if (last) {
+      const route = findRoute(last);
+      if (route && route.page && (!route.roles || route.roles.includes(user.role))) return last;
+    }
+    return '#/dashboard';
+  }
+
+  const LOGIN_ROUTE = { name: 'login', path: '#/login', view: 'LoginView', standalone: 'LoginView' };
+
+  function render() {
+    const user = AuthStore.state.user;
+    const hash = (window.location.hash || '').split('?')[0];
+    const route = findRoute(hash);
+
+    // مسیر ناشناخته: مهمان → هدایت به #/login؛ واردشده → ۴۰۴ داخل پوسته
+    if (!route) {
+      if (!user) {
+        window.location.hash = '#/login'; // hashchange خودش render می‌کند
+        return;
+      }
+      return setRoute({ name: 'not-found', path: hash, view: 'NotFoundView', title: '۴۰۴' });
+    }
+
+    // صفحه ورود برای کاربر واردشده بی‌معناست
+    if (route.name === 'login' && user) {
+      return navigate(defaultPathFor(user), { force: true });
+    }
+
+    // مسیر نیازمند ورود برای مهمان
+    if (route.auth && !user) {
+      window.location.hash = '#/login';
+      return;
+    }
+
+    // اجبار تغییر رمز: همه صفحات جز خود صفحه تغییر رمز مسدودند
+    if (user && user.mustChangePassword && route.name !== 'change-password') {
+      return navigate('#/change-password', { force: true });
+    }
+
+    // کنترل نقش: صفحه رندر می‌شود ولی محتوای ۴۰۳ نشان داده می‌شود
+    if (route.roles && !route.roles.includes(user.role)) {
+      return setRoute({ name: 'forbidden', path: hash, view: 'ForbiddenView', title: 'دسترسی غیرمجاز' });
+    }
+
+    // صفحه مجاز درون پوسته → ذخیره به‌عنوان آخرین صفحه مجاز
+    if (route.page) saveLastPage(route.path);
+    setRoute(Object.assign({}, route, { view: route.standalone || route.page }));
+  }
+
+  /** پس از ورود یا تغییر موفق رمز، مقصد درست را باز می‌کند */
+  function afterLogin() {
+    navigate(defaultPathFor(AuthStore.state.user), { force: true });
+  }
+
+  function toggleTheme() {
+    state.theme = state.theme === 'light' ? 'dark' : 'light';
+    applyTheme(state.theme);
+    try {
+      window.localStorage.setItem(THEME_KEY, state.theme);
+    } catch {
+      /* غیرحیاتی */
+    }
+  }
+
+  function comingSoon(label) {
+    toast(`بخش «${label}» در مراحل بعد فعال می‌شود`, 'info');
+  }
+
+  async function doLogout() {
+    try {
+      await AuthStore.logout();
+      toast('خروج انجام شد', 'success');
+    } catch (err) {
+      toast(err.message || 'خطا در خروج از حساب', 'error');
+    }
+    navigate('#/login', { force: true });
+  }
+
+  // رویدادهای متمرکز خطای نشست از لایه Api
+  window.addEventListener('gda:auth', (event) => {
+    const type = event.detail && event.detail.type;
+    if (type === 'unauthorized') {
+      AuthStore.clear();
+      if (state.route.name !== 'login') {
+        toast('نشست شما منقضی یا نامعتبر است؛ دوباره وارد شوید', 'error');
+        navigate('#/login', { force: true });
+      }
+    }
+    if (type === 'must-change-password') {
+      toast('ابتدا باید رمز عبور خود را تغییر دهید', 'error');
+      navigate('#/change-password', { force: true });
+    }
+  });
+
+  window.addEventListener('hashchange', render);
+
+  // آیکون‌های Sidebar (SVG درون‌خطی — بدون CDN)
+  const NAV_ICONS = {
+    dashboard:
+      '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="10" rx="1.5"/><rect x="13" y="3" width="8" height="6" rx="1.5"/><rect x="13" y="11" width="8" height="10" rx="1.5"/><rect x="3" y="15" width="8" height="6" rx="1.5"/></svg>',
+    users:
+      '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M3.5 20c.6-3.4 2.8-5 5.5-5s4.9 1.6 5.5 5"/><circle cx="17" cy="9" r="2.5"/><path d="M16.5 14.5c2.3.3 3.7 1.6 4.2 4"/></svg>',
+    parties:
+      '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V6a2 2 0 0 1 2-2h7l3 3h4a2 2 0 0 1 2 2v11"/><path d="M9 11h6M9 15h6"/></svg>',
+    deals:
+      '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5 7 4.5h10l4 4"/><path d="M3 8.5h18"/><path d="M3 8.5 5.5 15h13L21 8.5"/><path d="M5.5 15h13"/><path d="M7 19h10"/></svg>',
+    assay:
+      '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3v6L4.5 18a2 2 0 0 0 1.7 3h11.6a2 2 0 0 0 1.7-3L14 9V3"/><path d="M8.5 3h7"/><path d="M7 15h10"/></svg>',
+    scales:
+      '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 14.5a4.5 4.5 0 0 1 8 0"/><path d="M12 10v-2"/><path d="M7.5 14.5h9"/></svg>',
+    labor:
+      '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M16.5 7.5c0-1.7-2-2.5-4.5-2.5s-4.5.8-4.5 2.5S9.5 10 12 10s4.5.8 4.5 2.5S14.5 15 12 15s-4.5.8-4.5 2.5S9.5 20 12 20s4.5-.8 4.5-2.5"/></svg>',
+    backup:
+      '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="7" ry="2.8"/><path d="M5 6v6c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6"/><path d="M5 12v6c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8v-6"/></svg>',
+  };
+
+  // آیتم‌های Sidebar؛ آیتم‌های این مرحله فعال و بقیه «به‌زودی»
+  function navItemsFor(user) {
+    const items = [
+      { label: 'داشبورد', path: '#/dashboard', icon: NAV_ICONS.dashboard, disabled: false },
+      { label: 'مدیریت کاربران', path: '#/users', icon: NAV_ICONS.users, disabled: false, ceoOnly: true },
+      { label: 'طرف‌حساب‌ها', icon: NAV_ICONS.parties, disabled: true, badge: 'به‌زودی', soon: 'طرف‌حساب‌ها' },
+      { label: 'پرونده‌های معامله', icon: NAV_ICONS.deals, disabled: true, badge: 'به‌زودی', soon: 'پرونده‌های معامله' },
+      { label: 'ری‌گیری و آزمایشگاه', icon: NAV_ICONS.assay, disabled: true, badge: 'به‌زودی', soon: 'ری‌گیری و آزمایشگاه' },
+      { label: 'ترازو و توزین', icon: NAV_ICONS.scales, disabled: true, badge: 'به‌زودی', soon: 'ترازو و توزین' },
+      { label: 'محاسبه اجرت', icon: NAV_ICONS.labor, disabled: true, badge: 'به‌زودی', soon: 'محاسبه اجرت' },
+      { label: 'پشتیبان‌گیری', icon: NAV_ICONS.backup, disabled: true, badge: 'به‌زودی', soon: 'پشتیبان‌گیری' },
+    ];
+    return items.filter((item) => !item.ceoOnly || (user && user.role === 'ceo'));
+  }
+
+  function roleLabel(role) {
+    return ROLE_LABELS[role] || role || '';
+  }
+
+  function userInitials(user) {
+    if (!user || !user.fullName) return '؟';
+    const parts = String(user.fullName).trim().split(/\s+/).filter(Boolean);
+    return parts.length >= 2 ? parts[0].charAt(0) + parts[1].charAt(0) : parts[0].charAt(0);
+  }
+
+  window.GdaRouter = { state, navigate, render, toast, afterLogin, roleLabel, userInitials, navItemsFor };
+
+  // راه‌اندازی: بارگذاری نشست از سرور، سپس رندر مسیر جاری
+  const app = Vue.createApp({
+    setup() {
+      Vue.onMounted(async () => {
+        await AuthStore.loadMe();
+        render();
+        state.booted = true;
+      });
+
+      const authState = AuthStore.state;
+      const route = Vue.computed(() => state.route);
+      const user = Vue.computed(() => authState.user);
+      const navItems = Vue.computed(() => navItemsFor(authState.user));
+      const standaloneView = Vue.computed(() => (route.value && route.value.standalone) || null);
+      const pageView = Vue.computed(() => (route.value && route.value.standalone ? null : route.value.view));
+      const currentPath = Vue.computed(() => route.value && route.value.path);
+
+      return {
+        booted: Vue.computed(() => state.booted),
+        route,
+        user,
+        authStatus: Vue.computed(() => authState.status),
+        theme: Vue.computed(() => state.theme),
+        toasts: Vue.computed(() => state.toasts),
+        sidebarOpen: Vue.computed(() => state.sidebarOpen),
+        userMenuOpen: Vue.computed(() => state.userMenuOpen),
+        navItems,
+        standaloneView,
+        pageView,
+        currentPath,
+        version: '1.1.0',
+        toggleSidebar: () => {
+          state.sidebarOpen = !state.sidebarOpen;
+        },
+        closeSidebar: () => {
+          state.sidebarOpen = false;
+        },
+        toggleUserMenu: () => {
+          state.userMenuOpen = !state.userMenuOpen;
+        },
+        toggleTheme,
+        comingSoon,
+        onNavClick: (item) => {
+          if (item.disabled) {
+            comingSoon(item.soon);
+            return;
+          }
+          state.sidebarOpen = false;
+          if (item.path) navigate(item.path);
+        },
+        doLogout,
+        roleLabel,
+        userInitials,
+      };
+    },
+  });
+
+  app.component('LoginView', window.LoginView);
+  app.component('ChangePasswordView', window.ChangePasswordView);
+  app.component('DashboardView', window.DashboardView);
+  app.component('UsersView', window.UsersView);
+  app.component('NotFoundView', window.NotFoundView);
+  app.component('ForbiddenView', window.ForbiddenView);
+
+  app.mount('#app');
+})();
