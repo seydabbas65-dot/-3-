@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="fa" dir="rtl" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>مدیریت معاوضه طلا و شمش ۹۹۹٫۹</title>
+    <link rel="stylesheet" href="/css/app.css" />
+  </head>
+  <body>
+    <div id="app" v-cloak>
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 8.5 7 4.5h10l4 4" />
+              <path d="M3 8.5h18" />
+              <path d="M3 8.5 5.5 15h13L21 8.5" />
+              <path d="M5.5 15h13" />
+              <path d="M7 19h10" />
+            </svg>
+          </span>
+          <div class="brand-text">
+            <h1 class="brand-title">مدیریت معاوضه طلا و شمش ۹۹۹٫۹</h1>
+            <p class="brand-subtitle">سامانه داخلی ثبت و کنترل معاوضه طلا / پالایش کارمزدی</p>
+          </div>
+        </div>
+        <button
+          class="btn btn-ghost"
+          type="button"
+          @click="toggleTheme"
+          :aria-label="theme === 'light' ? 'تغییر به تم تاریک' : 'تغییر به تم روشن'"
+        >
+          {{ theme === 'light' ? 'تم تاریک' : 'تم روشن' }}
+        </button>
+      </header>
+
+      <main class="container">
+        <!-- وضعیت اتصال سرور و دیتابیس -->
+        <section class="card" role="status" aria-live="polite">
+          <!-- حالت در حال بررسی -->
+          <template v-if="status === 'loading'">
+            <div class="status-row">
+              <span class="dot dot-loading" aria-hidden="true"></span>
+              <p class="status-title">در حال بررسی وضعیت سرور…</p>
+            </div>
+            <p class="muted">در حال اتصال به سرور و دیتابیس. چند لحظه صبر کنید.</p>
+          </template>
+
+          <!-- حالت سالم -->
+          <template v-else-if="status === 'ok'">
+            <div class="status-row">
+              <span class="dot dot-ok" aria-hidden="true"></span>
+              <p class="status-title">اتصال برقرار است</p>
+              <span class="badge badge-ok">سالم</span>
+            </div>
+            <dl class="info-grid">
+              <div class="info-cell">
+                <dt>وضعیت دیتابیس</dt>
+                <dd>{{ healthLabel(health && health.db) }}</dd>
+              </div>
+              <div class="info-cell">
+                <dt>زمان سرور</dt>
+                <dd>{{ serverTime }}</dd>
+              </div>
+              <div class="info-cell">
+                <dt>نسخه برنامه</dt>
+                <dd>{{ orDash(health && health.version) }}</dd>
+              </div>
+              <div class="info-cell">
+                <dt>محیط اجرا</dt>
+                <dd>{{ healthEnvFa }}</dd>
+              </div>
+            </dl>
+            <p class="muted">
+              مرحله ۱ تکمیل شده است: اسکلت پروژه، دیتابیس و کاربر اولیه آماده‌اند؛ ماژول‌های عملیاتی در مراحل بعد فعال می‌شوند.
+            </p>
+          </template>
+
+          <!-- حالت خطا -->
+          <template v-else>
+            <div class="status-row">
+              <span class="dot dot-error" aria-hidden="true"></span>
+              <p class="status-title error-text">اتصال به سرور برقرار نیست</p>
+              <span class="badge badge-error">خطا</span>
+            </div>
+            <p class="muted">
+              سرور یا دیتابیس در دسترس نیست و هیچ داده‌ای ذخیره نمی‌شود. سرویس سرور را بررسی کنید و دوباره تلاش کنید.
+            </p>
+            <button class="btn btn-primary" type="button" @click="checkHealth">تلاش دوباره</button>
+          </template>
+        </section>
+
+        <!-- درباره سیستم -->
+        <section class="card">
+          <h2 class="card-title">درباره سامانه</h2>
+          <p>
+            این سامانه جایگزین مذاکرات غیررسمی واتساپی برای معاملات «معاوضه طلا / پالایش کارمزدی» است و همه داده‌ها
+            فقط در دیتابیس رسمی <span class="code">club.sqlite</span> روی سرور ذخیره می‌شود.
+          </p>
+          <p class="muted">
+            چرخه پرونده: پیش‌نویس، تحویل، در حال ری‌گیری، ری‌گیری‌شده، تأییدشده، تحویل‌شده، بسته — هر تغییر وضعیت در
+            لاگ حسابرسی فقط‌افزودنی ثبت می‌گردد.
+          </p>
+        </section>
+      </main>
+
+      <footer class="footer">
+        <span>نسخه {{ orDash(health && health.version) }} — اجرای محلی بدون هیچ وابستگی اینترنتی</span>
+      </footer>
+    </div>
+
+    <script src="/vendor/vue.global.prod.js"></script>
+    <script src="/js/app.js"></script>
+  </body>
+</html>
